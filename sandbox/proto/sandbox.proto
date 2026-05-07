@@ -1,0 +1,350 @@
+syntax = "proto3";
+
+package sandbox;
+
+option go_package = "mixclaw/sandbox/gen";
+
+// 沙箱服务 - 提供16个接口，涵盖沙箱生命周期、代码执行、文件操作、环境管理、健康检查
+service SandboxService {
+  // ========== 沙箱生命周期（4个）==========
+  // 创建沙箱，指定语言模板、环境变量、资源限制
+  rpc CreateSandbox(CreateSandboxRequest) returns (CreateSandboxResponse);
+  // 查询沙箱状态：运行中/空闲/冷却/已销毁
+  rpc GetSandboxStatus(GetSandboxStatusRequest) returns (GetSandboxStatusResponse);
+  // 列出所有沙箱，支持按状态/语言过滤
+  rpc ListSandboxes(ListSandboxesRequest) returns (ListSandboxesResponse);
+  // 销毁沙箱，释放资源回池
+  rpc DestroySandbox(DestroySandboxRequest) returns (DestroySandboxResponse);
+
+  // ========== 代码执行（2个）==========
+  // 执行代码，服务端流式返回 stdout/stderr/进度
+  rpc ExecuteCode(ExecuteCodeRequest) returns (stream ExecuteCodeResponse);
+  // 查询历史执行结果，支持异步场景
+  rpc GetExecutionResult(GetExecutionResultRequest) returns (GetExecutionResultResponse);
+
+  // ========== 文件操作（5个）==========
+  // 读取文件内容
+  rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
+  // 写入文件内容
+  rpc WriteFile(WriteFileRequest) returns (WriteFileResponse);
+  // 列出目录内容，Agent 浏览文件结构
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+  // 上传文件，客户端流式，支持大文件/二进制
+  rpc UploadFile(stream UploadFileRequest) returns (UploadFileResponse);
+  // 下载文件，服务端流式，支持大文件/二进制
+  rpc DownloadFile(DownloadFileRequest) returns (stream DownloadFileResponse);
+
+  // ========== 环境管理（3个）==========
+  // 安装依赖包，指定语言和包名
+  rpc InstallPackage(InstallPackageRequest) returns (stream InstallPackageResponse);
+  // 设置环境变量，Agent 配置运行时环境
+  rpc SetEnvVars(SetEnvVarsRequest) returns (SetEnvVarsResponse);
+  // 执行 Shell 命令，服务端流式返回输出
+  rpc RunBash(RunBashRequest) returns (stream RunBashResponse);
+
+  // ========== 健康检查（1个）==========
+  // 服务健康检查，K8s 存活/就绪探针
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+// ========== 通用枚举 ==========
+
+// 沙箱状态
+enum SandboxStatus {
+  SANDBOX_STATUS_UNSPECIFIED = 0;
+  SANDBOX_STATUS_CREATING = 1;
+  SANDBOX_STATUS_RUNNING = 2;
+  SANDBOX_STATUS_IDLE = 3;
+  SANDBOX_STATUS_COOLING = 4;
+  SANDBOX_STATUS_DESTROYED = 5;
+  SANDBOX_STATUS_ERROR = 6;
+}
+
+// 执行状态
+enum ExecutionStatus {
+  EXECUTION_STATUS_UNSPECIFIED = 0;
+  EXECUTION_STATUS_PENDING = 1;
+  EXECUTION_STATUS_RUNNING = 2;
+  EXECUTION_STATUS_COMPLETED = 3;
+  EXECUTION_STATUS_FAILED = 4;
+  EXECUTION_STATUS_TIMEOUT = 5;
+}
+
+// 支持的编程语言
+enum Language {
+  LANGUAGE_UNSPECIFIED = 0;
+  LANGUAGE_PYTHON = 1;
+  LANGUAGE_JAVASCRIPT = 2;
+  LANGUAGE_TYPESCRIPT = 3;
+  LANGUAGE_GO = 4;
+  LANGUAGE_JAVA = 5;
+  LANGUAGE_RUST = 6;
+  LANGUAGE_CPP = 7;
+  LANGUAGE_PHP = 8;
+  LANGUAGE_RUBY = 9;
+  LANGUAGE_BASH = 10;
+}
+
+// 输出流类型
+enum StreamType {
+  STREAM_TYPE_UNSPECIFIED = 0;
+  STREAM_TYPE_STDOUT = 1;
+  STREAM_TYPE_STDERR = 2;
+  STREAM_TYPE_PROGRESS = 3;
+  STREAM_TYPE_ERROR = 4;
+}
+
+// ========== 沙箱生命周期消息 ==========
+
+// 资源限制
+message ResourceLimits {
+  int64 cpu_limit = 1;
+  int64 memory_limit_mb = 2;
+  int64 disk_limit_mb = 3;
+  int64 execution_timeout_sec = 4;
+  bool network_disabled = 5;
+}
+
+message CreateSandboxRequest {
+  Language language = 1;
+  map<string, string> env_vars = 2;
+  ResourceLimits resource_limits = 3;
+  string session_id = 4;
+  map<string, string> metadata = 5;
+}
+
+message CreateSandboxResponse {
+  string sandbox_id = 1;
+  SandboxStatus status = 2;
+  string container_id = 3;
+  int64 created_at = 4;
+  string error = 5;
+}
+
+message GetSandboxStatusRequest {
+  string sandbox_id = 1;
+}
+
+message GetSandboxStatusResponse {
+  string sandbox_id = 1;
+  SandboxStatus status = 2;
+  Language language = 3;
+  ResourceLimits resource_limits = 4;
+  int64 created_at = 5;
+  int64 last_active_at = 6;
+  string container_id = 7;
+  string session_id = 8;
+  map<string, string> metadata = 9;
+}
+
+message ListSandboxesRequest {
+  SandboxStatus filter_status = 1;
+  Language filter_language = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListSandboxesResponse {
+  repeated GetSandboxStatusResponse sandboxes = 1;
+  int32 total_count = 2;
+  string next_page_token = 3;
+}
+
+message DestroySandboxRequest {
+  string sandbox_id = 1;
+  bool force = 2;
+}
+
+message DestroySandboxResponse {
+  string sandbox_id = 1;
+  bool success = 2;
+  string error = 3;
+}
+
+// ========== 代码执行消息 ==========
+
+message ExecuteCodeRequest {
+  string sandbox_id = 1;
+  string code = 2;
+  Language language = 3;
+  int64 timeout_sec = 4;
+  string session_id = 5;
+}
+
+message ExecuteCodeResponse {
+  StreamType stream_type = 1;
+  bytes data = 2;
+  ExecutionStatus status = 3;
+  int32 exit_code = 4;
+  int64 execution_time_ms = 5;
+  string error = 6;
+}
+
+message GetExecutionResultRequest {
+  string execution_id = 1;
+  string sandbox_id = 2;
+}
+
+message ExecutionResult {
+  string execution_id = 1;
+  string sandbox_id = 2;
+  ExecutionStatus status = 3;
+  int32 exit_code = 4;
+  string stdout = 5;
+  string stderr = 6;
+  int64 execution_time_ms = 7;
+  int64 created_at = 8;
+  int64 completed_at = 9;
+  string error = 10;
+}
+
+message GetExecutionResultResponse {
+  ExecutionResult result = 1;
+  string error = 2;
+}
+
+// ========== 文件操作消息 ==========
+
+message ReadFileRequest {
+  string sandbox_id = 1;
+  string file_path = 2;
+  int64 offset = 3;
+  int64 limit = 4;
+}
+
+message ReadFileResponse {
+  bytes content = 1;
+  string file_path = 2;
+  int64 total_size = 3;
+  bool truncated = 4;
+  string error = 5;
+}
+
+message WriteFileRequest {
+  string sandbox_id = 1;
+  string file_path = 2;
+  bytes content = 3;
+  bool append = 4;
+  int32 mode = 5;
+}
+
+message WriteFileResponse {
+  string file_path = 1;
+  int64 bytes_written = 2;
+  string error = 3;
+}
+
+message ListFilesRequest {
+  string sandbox_id = 1;
+  string dir_path = 2;
+  bool recursive = 3;
+}
+
+message FileInfo {
+  string name = 1;
+  string path = 2;
+  bool is_dir = 3;
+  int64 size = 4;
+  int64 modified_at = 5;
+  int32 mode = 6;
+}
+
+message ListFilesResponse {
+  repeated FileInfo files = 1;
+  string dir_path = 2;
+  string error = 3;
+}
+
+message UploadFileRequest {
+  string sandbox_id = 1;
+  string file_path = 2;
+  bytes chunk = 3;
+  int64 offset = 4;
+  bool is_last = 5;
+  int32 mode = 6;
+}
+
+message UploadFileResponse {
+  string file_path = 1;
+  int64 total_bytes = 2;
+  string error = 3;
+}
+
+message DownloadFileRequest {
+  string sandbox_id = 1;
+  string file_path = 2;
+  int64 offset = 3;
+  int64 chunk_size = 4;
+}
+
+message DownloadFileResponse {
+  bytes chunk = 1;
+  string file_path = 2;
+  int64 offset = 3;
+  int64 total_size = 4;
+  bool is_last = 5;
+  string error = 6;
+}
+
+// ========== 环境管理消息 ==========
+
+message InstallPackageRequest {
+  string sandbox_id = 1;
+  string package_name = 2;
+  Language language = 3;
+  string version = 4;
+}
+
+message InstallPackageResponse {
+  StreamType stream_type = 1;
+  bytes data = 2;
+  bool success = 3;
+  string error = 4;
+}
+
+message SetEnvVarsRequest {
+  string sandbox_id = 1;
+  map<string, string> env_vars = 2;
+  bool overwrite = 3;
+}
+
+message SetEnvVarsResponse {
+  bool success = 1;
+  map<string, string> current_env = 2;
+  string error = 3;
+}
+
+message RunBashRequest {
+  string sandbox_id = 1;
+  string command = 2;
+  int64 timeout_sec = 3;
+  string work_dir = 4;
+}
+
+message RunBashResponse {
+  StreamType stream_type = 1;
+  bytes data = 2;
+  int32 exit_code = 3;
+  string error = 4;
+}
+
+// ========== 健康检查消息 ==========
+
+message HealthCheckRequest {
+  string service = 1;
+}
+
+message HealthCheckResponse {
+  enum ServingStatus {
+    UNKNOWN = 0;
+    SERVING = 1;
+    NOT_SERVING = 2;
+    SERVICE_UNKNOWN = 3;
+  }
+  ServingStatus status = 1;
+  int64 uptime_sec = 2;
+  int32 total_sandboxes = 3;
+  int32 active_sandboxes = 4;
+  double current_qps = 5;
+  string version = 6;
+}

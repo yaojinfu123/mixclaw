@@ -1,0 +1,26 @@
+# MixClaw Sandbox - Rust 运行时镜像 (Alpine 精简版)
+FROM rust:1.75-alpine
+
+LABEL maintainer="mixclaw"
+LABEL description="MixClaw Sandbox Rust Runtime Image (Alpine)"
+
+WORKDIR /workspace
+
+RUN apk add --no-cache \
+    musl-dev \
+    pkgconfig \
+    openssl-dev \
+    git \
+    curl
+
+RUN rustup component add clippy rustfmt
+
+RUN adduser -D -s /bin/sh sandbox && \
+    chown -R sandbox:sandbox /workspace
+
+USER sandbox
+
+RUN mkdir -p /workspace/.sandbox && \
+    echo "MixClaw Sandbox Rust (Alpine) v1.0.0" > /workspace/.sandbox/version
+
+CMD ["tail", "-f", "/dev/null"]

@@ -1,0 +1,59 @@
+version: '3.8'
+
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.all-in-one
+    image: mixclaw/sandbox-all-in-one:latest
+    container_name: mixclaw-sandbox-test
+    hostname: sandbox
+    working_dir: /workspace
+    volumes:
+      - sandbox-workspace:/workspace
+    networks:
+      - mixclaw-network
+    security_opt:
+      - no-new-privileges:true
+    read_only: false
+    stdin_open: true
+    tty: true
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+  sandbox-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+    image: mixclaw/sandbox-server:latest
+    container_name: mixclaw-sandbox-server
+    hostname: sandbox-server
+    ports:
+      - "50051:50051"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config.yaml:/app/config.yaml:ro
+    environment:
+      - MIXCLAW_GRPC_PORT=50051
+      - MIXCLAW_HTTP_PORT=8080
+    networks:
+      - mixclaw-network
+    depends_on:
+      - sandbox
+    restart: unless-stopped
+
+networks:
+  mixclaw-network:
+    driver: bridge
+    name: mixclaw-sandbox
+
+volumes:
+  sandbox-workspace:
+    name: mixclaw-sandbox-workspace
